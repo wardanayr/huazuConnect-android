@@ -46,7 +46,7 @@ jobs:
           cargo install cargo-expand --version 1.0.95 --locked
           cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
           sed -i 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
-          flutter pub get --enforce-lockfile --directory flutter
+          flutter pub get --directory flutter
           ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
           cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
       - name: Upload bridge
@@ -134,7 +134,7 @@ jobs:
           components: rustfmt
       - name: Get Flutter packages
         working-directory: rustdesk/flutter
-        run: flutter pub get --enforce-lockfile
+        run: flutter pub get
       - name: Build native dependencies
         working-directory: rustdesk
         env:
