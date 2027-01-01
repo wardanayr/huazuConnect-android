@@ -166,7 +166,13 @@ jobs:
         run: |
           APK=flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
           unzip -t "$APK"
-          aapt dump badging "$APK" | grep -E "package:|application-label:"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}" 
+          AAPT="$(find "$SDK_ROOT/build-tools" -type f \( -name aapt -o -name aapt2 \) 2>/dev/null | sort | tail -1 || true)"
+          if [ -n "$AAPT" ]; then
+            "$AAPT" dump badging "$APK" | grep -E "package:|application-label:"
+          else
+            echo "Android SDK aapt unavailable; ZIP integrity check passed"
+          fi
       - name: Upload source-built APK
         uses: actions/upload-artifact@v4
         with:
