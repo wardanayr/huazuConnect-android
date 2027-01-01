@@ -1,0 +1,166 @@
+name: Build huazuConnect Android from source
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FLUTTER_VERSION: "3.24.5"
+  BRIDGE_FLUTTER_VERSION: "3.22.3"
+  RUST_VERSION: "1.75"
+  NDK_VERSION: "r28c"
+  CARGO_NDK_VERSION: "3.1.2"
+  VCPKG_COMMIT_ID: "9e593bb18ea69cc5095e012465dcd675a822ed0d"
+
+jobs:
+  generate-bridge:
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout RustDesk source
+        uses: actions/checkout@v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: "1.5.5"
+          path: rustdesk
+          submodules: recursive
+          persist-credentials: false
+      - name: Install prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake curl gcc g++ libclang-dev libgtk-3-dev llvm-dev nasm ninja-build pkg-config
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.BRIDGE_FLUTTER_VERSION }}
+      - name: Generate bridge
+        working-directory: rustdesk
+        run: |
+          cargo install cargo-expand --version 1.0.95 --locked
+          cargo install flutter_rust_bridge_codegen --version 1.80.1 --features uuid --locked
+          sed -i 's/extended_text: 14.0.0/extended_text: 13.0.0/g' flutter/pubspec.yaml
+          flutter pub get --enforce-lockfile --directory flutter
+          ~/.cargo/bin/flutter_rust_bridge_codegen --rust-input ./src/flutter_ffi.rs --dart-output ./flutter/lib/generated_bridge.dart --c-output ./flutter/macos/Runner/bridge_generated.h
+          cp ./flutter/macos/Runner/bridge_generated.h ./flutter/ios/Runner/bridge_generated.h
+      - name: Upload bridge
+        uses: actions/upload-artifact@v4
+        with:
+          name: bridge-artifact
+          path: |
+            rustdesk/src/bridge_generated.rs
+            rustdesk/src/bridge_generated.io.rs
+            rustdesk/flutter/lib/generated_bridge.dart
+            rustdesk/flutter/lib/generated_bridge.freezed.dart
+            rustdesk/flutter/macos/Runner/bridge_generated.h
+            rustdesk/flutter/ios/Runner/bridge_generated.h
+
+  build-arm64:
+    needs: generate-bridge
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout RustDesk source
+        uses: actions/checkout@v4
+        with:
+          repository: rustdesk/rustdesk
+          ref: "1.5.5"
+          path: rustdesk
+          submodules: recursive
+          persist-credentials: false
+      - name: Download generated bridge
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-artifact
+          path: .
+      - name: Apply huazuConnect branding
+        working-directory: rustdesk
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          gradle = Path("flutter/android/app/build.gradle")
+          s = gradle.read_text()
+          s = s.replace('applicationId "com.carriez.flutter_hbb"', 'applicationId "online.huazu.huazuconnect"')
+          gradle.write_text(s)
+          manifest = Path("flutter/android/app/src/main/AndroidManifest.xml")
+          s = manifest.read_text().replace('android:label="RustDesk"', 'android:label="huazuConnect"')
+          manifest.write_text(s)
+          strings = Path("flutter/android/app/src/main/res/values/strings.xml")
+          strings.write_text(strings.read_text().replace(">RustDesk<", ">huazuConnect<"))
+          ffi = Path("src/flutter_ffi.rs")
+          s = ffi.read_text()
+          marker = "crate::load_custom_client();"
+          injected = marker + '''
+          #[cfg(target_os = "android")]
+          {
+              *config::APP_NAME.write().unwrap() = "huazuConnect".to_owned();
+          }'''
+          if "APP_NAME.write().unwrap() = \"huazuConnect\"" not in s:
+              s = s.replace(marker, injected, 1)
+          ffi.write_text(s)
+          PY
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake curl gcc-multilib g++ g++-multilib libayatana-appindicator3-dev libasound2-dev libc6-dev libclang-dev libunwind-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev libgtk-3-dev libpulse-dev libva-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev libxdo-dev libxfixes-dev llvm-dev nasm ninja-build openjdk-17-jdk-headless pkg-config wget
+      - name: Install Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+      - name: Install Android NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+      - name: Setup vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgDirectory: /opt/artifacts/vcpkg
+          vcpkgGitCommitId: ${{ env.VCPKG_COMMIT_ID }}
+          doNotCache: true
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          target: aarch64-linux-android
+          components: rustfmt
+      - name: Get Flutter packages
+        working-directory: rustdesk/flutter
+        run: flutter pub get --enforce-lockfile
+      - name: Build native dependencies
+        working-directory: rustdesk
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          VCPKG_ROOT: /opt/artifacts/vcpkg
+        run: |
+          ./flutter/build_android_deps.sh arm64-v8a
+          cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
+          ./flutter/ndk_arm64.sh
+          mkdir -p flutter/android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/liblibrustdesk.so flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
+          cp "${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so" flutter/android/app/src/main/jniLibs/arm64-v8a/
+      - name: Build APK from source
+        working-directory: rustdesk/flutter
+        run: |
+          sed -i 's/signingConfigs.release/signingConfigs.debug/g' android/app/build.gradle
+          flutter build apk --release --target-platform android-arm64 --split-per-abi
+      - name: Verify APK
+        working-directory: rustdesk
+        run: |
+          APK=flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          unzip -t "$APK"
+          aapt dump badging "$APK" | grep -E "package:|application-label:"
+      - name: Upload source-built APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: huazuConnect-source-arm64
+          path: rustdesk/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
