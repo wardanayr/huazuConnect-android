@@ -118,9 +118,9 @@ jobs:
           channel: stable
           flutter-version: ${{ env.FLUTTER_VERSION }}
       - name: Patch Flutter 3.24.5
-        working-directory: rustdesk
         run: |
-          git apply .github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff
+          cd "$(dirname "$(dirname "$(which flutter)")")"
+          git apply "$GITHUB_WORKSPACE/rustdesk/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
       - name: Install Android NDK
         id: setup-ndk
         uses: nttld/setup-ndk@v1
