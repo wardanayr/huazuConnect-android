@@ -2,6 +2,8 @@ name: Build huazuConnect Android from source
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -156,6 +158,7 @@ jobs:
       - name: Build APK from source
         working-directory: rustdesk/flutter
         run: |
+          sed -i 's/Xmx1024M/Xmx2g/g' android/gradle.properties
           sed -i 's/signingConfigs.release/signingConfigs.debug/g' android/app/build.gradle
           flutter build apk --release --target-platform android-arm64 --split-per-abi
       - name: Verify APK
